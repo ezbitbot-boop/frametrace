@@ -1,118 +1,11 @@
-name: FrameTrace PR 9 validation
+name: FrameTrace PR 9 additional checks
 on:
   push:
     branches: [codex/verify-1219-810605e]
 permissions:
   contents: read
 jobs:
-  ubuntu:
-    runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 cannot install chromium (PR #6 merge, 2026-10-26)
-    timeout-minutes: 90 # R5 U13: bounded, never the 6 h default
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: b580415daf2cef1347ee292a62854b026dbd0abd
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master; toolchain pinned via input
-        with:
-          toolchain: 1.94.0
-          components: clippy, rustfmt
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Frontend asset checks
-        run: |
-          node scripts/check-css.mjs
-          node scripts/check-js.mjs
-          node scripts/verify-contract-pin.mjs
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Test
-        run: cargo test --locked
-      - name: Workstation end-to-end test
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test workstation_e2e -- --ignored
-      # R4 F1: real-ffmpeg join-video / measure-audio (ffmpeg installed above;
-      # with FRAMETRACE_IT=1 a missing tool fails instead of skipping).
-      - name: Join and audio integration tests (real ffmpeg)
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test join_audio_it -- --ignored
-
-  release-scripts:
-    # §Fix round 16 L-ci: the fixture harness of scripts/build-release.sh
-    # (stub cargo/rustc/zip, no Rust build) under Linux bash with python3,
-    # unzip and node; a separate job so it adds nothing to the critical path.
-    # The bsdtar reader cases run when the runner has bsdtar.
-    runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 cannot install chromium (PR #6 merge, 2026-10-26)
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: b580415daf2cef1347ee292a62854b026dbd0abd
-          persist-credentials: false
-      - name: Shell syntax
-        run: |
-          bash -n scripts/build-release.sh
-          bash -n scripts/test-build-release.sh
-      - name: build-release.sh fixture harness
-        run: |
-          if command -v bsdtar >/dev/null 2>&1; then
-            export FRAMETRACE_TEST_BSDTAR="$(command -v bsdtar)"
-          fi
-          bash scripts/test-build-release.sh
-
-
-  macos-arm64:
-    runs-on: macos-latest
-    timeout-minutes: 120 # R5 U13: bounded, never the 6 h default
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: b580415daf2cef1347ee292a62854b026dbd0abd
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master; toolchain pinned via input
-        with:
-          toolchain: 1.94.0
-          components: clippy, rustfmt
-      - name: Format
-        run: cargo fmt --check
-      - name: Check
-        run: cargo check --locked
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - name: Frontend asset checks
-        run: node scripts/check-css.mjs
-      - name: Contract pin drift-check
-        run: node scripts/verify-contract-pin.mjs
-      - name: Viewer JavaScript syntax
-        run: node scripts/check-js.mjs
-      - name: Install external tools
-        run: brew install ffmpeg libewf sleuthkit
-      - name: Test
-        run: cargo test --locked
-      - name: Integration tests with real tools (ffmpeg, libewf; fails if a tool is missing)
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test integration_tools -- --ignored
-      - name: Workstation end-to-end test
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test workstation_e2e -- --ignored
-      - name: QA performance smoke
-        run: cargo run --locked --bin frametrace -- qa performance target/frametrace-ci-performance --rows 1000
-      - name: Release build
-        run: cargo build --release --locked
-
-  windows-msvc:
+  windows-viewer:
     runs-on: windows-latest
     # R5 U13: a hung step must fail the job in bounded time (the default is 6 h).
     timeout-minutes: 150
@@ -125,114 +18,44 @@ jobs:
         with:
           toolchain: 1.94.0
           components: clippy, rustfmt
-      - name: Format
-        run: cargo fmt --check
-      - name: Check
-        run: cargo check --locked
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - name: Frontend asset checks
-        run: node scripts/check-css.mjs
-      - name: Contract pin drift-check
-        run: node scripts/verify-contract-pin.mjs
-      - name: Viewer JavaScript syntax
-        run: node scripts/check-js.mjs
-      - name: PowerShell scripts have UTF-8 BOM
-        run: node scripts/check-ps-bom.mjs
       - name: Install ffmpeg
         run: choco install ffmpeg -y --no-progress
         shell: pwsh
-      - name: Test
-        run: cargo test --locked
-      # libewf is NOT installed on this runner, so the E01 round-trip test is
-      # excluded explicitly (with FRAMETRACE_IT=1 it fails when the tools are
-      # missing instead of skipping). It runs on the macOS lane, which
-      # installs libewf. TSK-based paths are likewise not covered here.
-      - name: Integration tests with real ffmpeg (E01/libewf test excluded - not installed)
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test integration_tools -- --ignored --skip e01_import_roundtrip_with_real_libewf
-      # R4 F1: real-ffmpeg join-video / measure-audio (ffmpeg from choco above).
-      - name: Join and audio integration tests (real ffmpeg)
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test join_audio_it -- --ignored
-      - name: Workstation end-to-end test
-        env:
-          FRAMETRACE_IT: "1"
-        run: cargo test --locked --test workstation_e2e -- --ignored
       - name: Build debug binaries for harnesses
         run: cargo build --locked
-      # R4 F2: the real WebView2 shell (frametrace-app.exe, no arguments).
-      # FRAMETRACE_SHELL_SMOKE=1 (provided by the shell, track C) makes it
-      # close itself with exit code 0 once the page has loaded. R5 U13: the
-      # shell fails itself (with a reason on stderr) after its own 120 s
-      # SMOKE_DEADLINE (src/shell.rs), so this step waits LONGER than that
-      # (180 s) — killing it first threw the shell's diagnosis away — and
-      # prints the shell's stdout/stderr whenever the smoke fails. Config
-      # dirs are isolated.
-      - name: WebView2 shell smoke (FRAMETRACE_SHELL_SMOKE=1)
-        shell: pwsh
-        timeout-minutes: 6
-        env:
-          FRAMETRACE_SHELL_SMOKE: "1"
+      - name: Install Playwright and harness dependencies
         run: |
-          $smoke = Join-Path $env:RUNNER_TEMP 'ft-shell-smoke'
-          New-Item -ItemType Directory -Force $smoke | Out-Null
-          $env:APPDATA = Join-Path $smoke 'appdata'
-          $env:LOCALAPPDATA = Join-Path $smoke 'localappdata'
-          $env:FRAMETRACE_INSTANCE_FILE = Join-Path $smoke 'server.json'
-          $exe = Join-Path $env:GITHUB_WORKSPACE 'target/debug/frametrace-app.exe'
-          if (-not (Test-Path $exe)) { throw "missing $exe" }
-          $out = Join-Path $smoke 'stdout.log'
-          $err = Join-Path $smoke 'stderr.log'
-          $proc = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-          $failure = $null
-          if (-not $proc.WaitForExit(180000)) {
-            Stop-Process -Id $proc.Id -Force
-            $failure = 'shell smoke: frametrace-app.exe did not exit within 180 s (its own deadline is 120 s)'
-          } elseif ($proc.ExitCode -ne 0) {
-            $failure = "shell smoke: exit code $($proc.ExitCode)"
-          }
-          if ($failure) {
-            foreach ($log in @($err, $out)) {
-              Write-Host "---- $(Split-Path $log -Leaf) ----"
-              if (Test-Path $log) { Get-Content $log } else { Write-Host '(none)' }
-            }
-            throw $failure
-          }
-      - name: QA performance smoke
-        run: cargo run --locked --bin frametrace -- qa performance target/frametrace-ci-performance --rows 1000
+          npm install --no-save --no-package-lock playwright@1.56.1 axe-core@4.10.2 pngjs pixelmatch
+          npx playwright install chromium
+        shell: bash
+      - name: Viewer and workstation harnesses
+        run: |
+          export FRAMETRACE_BIN="$(cygpath -m "$GITHUB_WORKSPACE")/target/debug/frametrace-app.exe"
+          export FRAMETRACE_REQUIRE_BROWSER=1
+          test -f "$FRAMETRACE_BIN"
+          bash scripts/ci-harnesses.sh
+        shell: bash
+  windows-install:
+    runs-on: windows-latest
+    # R5 U13: a hung step must fail the job in bounded time (the default is 6 h).
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: b580415daf2cef1347ee292a62854b026dbd0abd
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master; toolchain pinned via input
+        with:
+          toolchain: 1.94.0
+          components: clippy, rustfmt
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
       - name: Release build
         run: cargo build --release --locked
-      # Option C (docs/PLAN_TOOLS_C_2026-10-20.md): the Windows zip contains
-      # FrameTrace only — no ffmpeg/ffprobe, no libewf/Sleuth Kit (§Fix round
-      # 16 M2: make-portable.ps1 bundles no tool and fails while tools/bin
-      # holds a file); the smoke step checks the zip again.
-      - name: Portable package offline test (no tool is ever packaged)
-        run: node scripts/test-make-portable.mjs
-        shell: pwsh
-      # -AllowUnconfirmedNotices: THIRD_PARTY_NOTICES.md still has the
-      # "(Owner to confirm this paragraph.)" marker (owner item M2,
-      # docs/PLAN_TOOLS_2026-10-20.md §Fix round 5). This CI zip is a test
-      # artifact, not a release; a run without the switch fails until the
-      # owner confirms the paragraph and removes the marker — and, since
-      # §Fix round 11 M2, sets "notice_confirmed": true on every installable
-      # tool in tools/manifest.json (same switch). While either
-      # is there the zip is FrameTrace-<ver>-win64-UNCONFIRMED.zip with
-      # SHA256SUMS.unconfirmed (no SHA256SUMS), it carries UNCONFIRMED.txt
-      # at its root (§Fix round 16 L-marker) and the artifact is
-      # FrameTrace-win64-unconfirmed (§Fix round 6, L-CI).
-      # §Fix round 16 L-keycase: the expected notice status is computed by an
-      # independent implementation (node JSON.parse, exact keys — the same
-      # rule as make-portable.ps1 and build-release.sh, not a copy of the
-      # PowerShell): installable = a "sha256" that is present, not null and
-      # not "", or "kind": "pip" with such a "requirements_file"; confirmed =
-      # an own "notice_confirmed" key (exact case) holding the boolean true.
-      # The smoke step below then cross-checks make-portable.ps1's verdict.
       - name: Notice status (independent of make-portable.ps1)
         id: notices
         shell: bash
@@ -293,24 +116,75 @@ jobs:
           if ($bytes -contains 13) { throw "$sums contains CR" }
           Get-Content $sums
         shell: pwsh
-
-  harnesses:
+      - name: "Install-path smoke: tools install ffmpeg (real BtbN asset, verification only)"
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $manifest = Get-Content -Raw -Encoding UTF8 tools/manifest.json | ConvertFrom-Json
+          $pin = $manifest.tools | Where-Object { $_.name -eq 'ffmpeg' }
+          $copy = Join-Path $env:RUNNER_TEMP 'ft-install-smoke'
+          Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
+          Copy-Item -Recurse "dist/FrameTrace-$ver-win64" $copy
+          $report = Join-Path $env:RUNNER_TEMP 'ffmpeg-install-smoke.txt'
+          $log = { param($line) Write-Host $line; Add-Content -Encoding utf8 -Path $report -Value $line }
+          Set-Content -Encoding utf8 -Path $report -Value "FrameTrace $ver install-path smoke ($($pin.url))"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $exe = Join-Path $copy 'frametrace.exe'
+          & $exe tools install ffmpeg --yes
+          if ($LASTEXITCODE -ne 0) { throw "tools install ffmpeg failed ($LASTEXITCODE)" }
+          $bin = Join-Path $copy 'tools/bin'
+          foreach ($f in @('ffmpeg.exe', 'ffprobe.exe', 'licenses/ffmpeg-LICENSE.txt', 'licenses/ffmpeg-COPYING.GPLv3.txt')) {
+            if (-not (Test-Path (Join-Path $bin $f))) { throw "missing tools/bin/$f after the install" }
+          }
+          $gpl = (Get-FileHash -Algorithm SHA256 (Join-Path $bin 'licenses/ffmpeg-COPYING.GPLv3.txt')).Hash.ToLowerInvariant()
+          if ($gpl -ne $pin.bundled_licenses[0].sha256) { throw "installed GPLv3 text $gpl does not match the manifest pin" }
+          if (Get-ChildItem -Force (Join-Path $copy 'tools') -Filter '.staging-*' -ErrorAction SilentlyContinue) { throw 'a tools/.staging-* directory was left behind' }
+          $auditLine = @(Get-Content (Join-Path $copy 'tools/install-audit.jsonl'))[-1]
+          $audit = $auditLine | ConvertFrom-Json
+          if ($audit.result -ne 'ok') { throw "last audit line is not ok: $auditLine" }
+          if ($audit.sha256 -ne $pin.sha256) { throw "audit sha256 $($audit.sha256) is not the pinned $($pin.sha256)" }
+          & $log "audit: result=$($audit.result) sha256=$($audit.sha256) size=$($audit.size) host=$($audit.host)"
+          $list = & $exe tools list --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'tools list --json failed' }
+          $tool = $list.tools | Where-Object { $_.name -eq 'ffmpeg' }
+          $ff = (Resolve-Path (Join-Path $bin 'ffmpeg.exe')).Path
+          $resolved = $tool.paths.ffmpeg
+          if (-not $resolved -or ((Resolve-Path $resolved).Path -ne $ff)) { throw "FrameTrace did not resolve the installed ffmpeg ($resolved)" }
+          $enc = $tool.encoders
+          & $log "h264 pick: $($enc.h264) (probed: $($enc.probed); trial_failed: [$(@($enc.trial_failed) -join ', ')]; note: $($enc.note))"
+          if (-not $enc.probed) { throw 'the encoder probe did not run against the installed ffmpeg' }
+          if ($enc.h264 -eq 'libopenh264') { throw 'FrameTrace would encode H.264 with the source-built libopenh264 (not covered by the Cisco patent licence)' }
+          if (@($enc.trial_failed).Count -ne 0) { throw "trial encodes failed: $(@($enc.trial_failed) -join ', ')" }
+          $buildconf = @(& $ff -hide_banner -buildconf | ForEach-Object { $_.Trim() })
+          if ($LASTEXITCODE -ne 0) { throw 'ffmpeg -buildconf failed' }
+          & $log '--- buildconf (selected):'
+          $buildconf | Where-Object { $_ -match 'enable-(version3|gpl|nonfree|libopenh264|chromaprint|libzvbi)' } | ForEach-Object { & $log "  $_" }
+          & $log '--- H.264 encoders:'
+          & $ff -hide_banner -encoders | Select-String -Pattern '\(codec h264\)' | ForEach-Object { & $log "  $($_.Line.Trim())" }
+          # §Fix round 11 H2 (informational, never fails the job): evidence
+          # that zvbi's GPL-2.0-only objects are linked. packet-830.c has no
+          # string literals (its symbols are stripped), so the probe is two
+          # format strings of zvbi src/pdc.c (_vbi_pil_dump /
+          # _vbi_program_id_dump). "no" is not proof of absence (the linker
+          # may drop unused functions).
+          try {
+            $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($ff))
+            $markers = @('pcs=%s pty=%02x tape_delayed=%u', 'ch=%u cni=%04x (%s) pil=')
+            $found = @($markers | Where-Object { $text.Contains($_) })
+            $text = $null
+            & $log "zvbi packet-830/pdc linked: $(if ($found.Count -gt 0) { 'yes' } else { 'no' }) (pdc.c strings found $($found.Count)/$($markers.Count): $($found -join ' | '); packet-830.c has no strings to probe)"
+          } catch {
+            & $log "zvbi packet-830/pdc linked: unknown (probe failed: $($_.Exception.Message))"
+          }
+          if ($buildconf -notcontains '--enable-version3') { throw 'buildconf lacks --enable-version3' }
+          $forbidden = @($buildconf | Where-Object { $_ -eq '--enable-gpl' -or $_ -eq '--enable-nonfree' })
+          if ($forbidden) { throw "buildconf has $($forbidden -join ', ') — the pinned asset's licence mix got worse" }
+  screenshots:
+    # Drives the real workstation UI with Playwright against a synthetic
+    # dashcam case and uploads the PNGs so UI changes can be eyeballed.
     runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 cannot install chromium (PR #6 merge, 2026-10-26)
-    # R6 U11 — why 60 minutes. Measured on ubuntu-latest (gh run view):
-    #   job total   11m19s (run 38254351126, 2026-10-12) → 12m14s → 13m21s
-    #               → 15m03s → 16m37s (run 38668482519, 2026-10-15)
-    #   that last run: setup + ffmpeg + Playwright 3m03s, build 0m42s,
-    #   "Run harnesses" 14m26s, of it check-a11y 207s, verify-virtual-grid
-    #   160s, verify-join --live 72s, verify-join / verify-layout 54s,
-    #   verify-jobs-e2e 49s, verify-embed 47s, verify-buttons / -marks-sync
-    #   45s, verify-live-index 43s, the other 18 together < 2 min.
-    # The total grew ~1 min per review round (each adds checks); 60 min is
-    # ~3.6× the latest total — room for a slow runner (the same harnesses
-    # take ~3× longer on a laptop: verify-virtual-grid 12 min on Windows)
-    # without letting a hung browser burn the 6 h default. A total above
-    # ~30 min means a harness hangs or the budget needs a new measurement:
-    # ci-harnesses.sh prints the per-harness durations at the end.
-    timeout-minutes: 60
+    timeout-minutes: 45 # R5 U13: bounded, never the 6 h default
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -326,28 +200,26 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Install Playwright
         run: |
-          npm install --no-save --no-package-lock playwright@1.56.1 axe-core@4.10.2
+          npm install --no-save --no-package-lock playwright@1.56.1
           npx playwright install --with-deps chromium
-      - name: Build once
-        run: cargo build --locked
-      - name: Run harnesses
-        env:
-          FRAMETRACE_BIN: ${{ github.workspace }}/target/debug/frametrace-app
-          # T7: harnesses that can degrade to an HTTP-only run when Playwright
-          # does not resolve must fail here instead of skipping.
-          FRAMETRACE_REQUIRE_BROWSER: "1"
-        run: bash scripts/ci-harnesses.sh
-
-  perf-budgets:
+      - name: Capture screens
+        run: node scripts/capture-screens.mjs
+  cargo-audit:
     runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 cannot install chromium (PR #6 merge, 2026-10-26)
-    timeout-minutes: 45
+    timeout-minutes: 20 # R5 U13: bounded, never the 6 h default
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: b580415daf2cef1347ee292a62854b026dbd0abd
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master; toolchain pinned via input
+      # Prebuilt binary: `cargo install cargo-audit` builds with the pinned
+      # 1.94 toolchain and its dependencies now need a newer rustc.
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
         with:
-          toolchain: 1.94.0
-      - name: Performance budget harness
-        run: cargo test --locked --test perf_budgets -- --ignored --nocapture
+          tool: cargo-audit@0.22.2
+      # --deny warnings: unmaintained/unsound/yanked advisories fail the job
+      # too. Accepted advisories must be listed in .cargo/audit.toml
+      # ([advisories] ignore = [...]) with a reason and a re-check date;
+      # see docs/security-review.md "Dependency audit policy".
+      - name: cargo audit (deny warnings)
+        run: cargo audit --deny warnings
